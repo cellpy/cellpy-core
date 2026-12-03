@@ -4,8 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-03
+
 - `CellMeta.uuid`: optional cell-level id (join key for external metadata sources),
   core-only in the legacy mapping so `apply_test_meta_to_legacy` skips it. (#151)
+- `summarizers.renumber_cycles` (re-exported top-level, with the new
+  `config.StepDirection` enum): opt-in post-processing that renumbers `cycle_num`
+  so every cycle opens with a chosen direction (e.g. discharge-first full cells),
+  re-accumulates the cycle-cumulative raw capacity/energy columns, rebuilds the
+  step table and drops a stale summary. The re-accumulation helper is shared with
+  `normalize_capacity_granularity` (no behaviour change there).
+  (jepegit/cellpy#359, #153)
 
 ## [0.2.6] - 2026-09-08
 
