@@ -120,6 +120,12 @@ Example — destructive op:
 
 Code/commits/PRs: write normal. "stop caveman" or "normal mode": revert. Level persist until changed or session end.
 
+## Cursor Cloud
+
+Default branch is `main`. This repo is often the Project env primary; CreateAgent
+`base_branch` must be `main`. Sibling checkouts (`cellpy` on `master`, etc.) are
+edited in their own trees.
+
 ## Cursor Cloud specific instructions
 
 Pure Python library (`cellpycore`), `uv`-managed, Python 3.13. No servers/DB/network — "running the app" = the library pipeline `Data.from_raw_frame` -> `make_step_table` -> `make_summary`.
