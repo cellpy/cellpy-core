@@ -4,6 +4,16 @@
 can pin releases instead of tracking `@main`. Verified end-to-end 2026-07-02:
 `v0.1.1` tag → `release.yml` green → `cellpycore 0.1.1` on PyPI (issue #44).
 
+**Who publishes (2026-12-03, cellpycore 0.2.7).** A person creates the GitHub
+release. Cloud-agent tokens on the cellpy Project are read-only: they cannot
+merge and cannot `gh release create`. `release.yml` trusted-publishes to PyPI
+only after that release is published. 0.2.7 (core#152 `CellMeta.uuid`, core#153
+`renumber_cycles`) went out that way. The cellpy re-pin that followed is
+`cellpycore==0.2.7` plus `UV_NO_SOURCES=1 uv lock` in jepegit/cellpy. Do not
+commit a `[tool.uv.sources]` path override there; the checklist below is older
+on that point. The cellpy note is
+`jepegit/cellpy` `.issueflows/04-designs-and-guides/v2-cellpycore-pin-gate.md`.
+
 ## The moving parts
 
 - **Version** lives in `pyproject.toml` (`project.version`), bumped with
