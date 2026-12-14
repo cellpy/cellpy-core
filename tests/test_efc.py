@@ -221,3 +221,71 @@ def test_efc_added_by_scaled_columns_legacy_bridge():
     assert "cumulated_capacity_throughput" in data.summary.columns
     assert "equivalent_full_cycles" in data.summary.columns
     assert CYC.test_cumulated_capacity_throughput not in data.summary.columns
+
+
+def _two_test_summary() -> Data:
+    """Two tests, two cycles each, as make_summary leaves them (per-test cumulatives)."""
+    charge = [10.0, 10.0, 8.0, 8.0]
+    discharge = [9.0, 9.0, 7.0, 7.0]
+    data = Data()
+    data.summary = pl.DataFrame(
+        {
+            CYC.test_id: [0, 0, 1, 1],
+            CYC.cycle_num: [1, 2, 1, 2],
+            CYC.charge_capacity: charge,
+            CYC.discharge_capacity: discharge,
+            CYC.test_cumulated_charge_capacity: [10.0, 20.0, 8.0, 16.0],
+            CYC.test_cumulated_discharge_capacity: [9.0, 18.0, 7.0, 14.0],
+        }
+    )
+    return data
+
+
+def test_efc_continues_across_tests():
+    """jepegit/cellpy#1296: EFC is a life axis; the per-test throughput still restarts."""
+    out = efc_to_summary(_two_test_summary(), nom_cap_abs=10.0).summary
+    assert out[CYC.equivalent_full_cycles].to_list() == pytest.approx(
+        [19 / 20, 38 / 20, 53 / 20, 68 / 20]
+    )
+    assert out[CYC.test_cumulated_capacity_throughput].to_list() == pytest.approx(
+        [19.0, 38.0, 15.0, 30.0]
+    )
+
+
+def test_normalized_cycle_index_continues_across_tests():
+    from cellpycore.summarizers import equivalent_cycles_to_summary
+
+    out = equivalent_cycles_to_summary(_two_test_summary(), nom_cap_abs=10.0).summary
+    assert out[CYC.normalized_cycle_index].to_list() == pytest.approx(
+        [1.0, 2.0, 2.8, 3.6]
+    )
+    assert out[CYC.test_cumulated_charge_capacity].to_list() == [10.0, 20.0, 8.0, 16.0]
+
+
+def test_single_test_efc_is_unchanged():
+    """One test: the continued EFC equals the per-test throughput over 2 * nom_cap."""
+    data = _two_test_summary()
+    data.summary = data.summary.filter(pl.col(CYC.test_id) == 0)
+    out = efc_to_summary(data, nom_cap_abs=10.0).summary
+    assert (
+        out[CYC.equivalent_full_cycles].to_list()
+        == (out[CYC.test_cumulated_capacity_throughput] / 20.0).to_list()
+    )
+
+
+def test_throughput_to_raw_efc_continues_across_tests():
+    data = Data()
+    data.raw = pl.DataFrame(
+        {
+            RAW.test_id: [0, 0, 0, 1, 1, 1],
+            RAW.current: [1.0, 1.0, -1.0, 2.0, 2.0, -2.0],
+            RAW.test_time: [0.0, 1.0, 2.0, 0.0, 1.0, 2.0],
+        }
+    )
+    out = throughput_to_raw(data, nom_cap_abs=1.0).raw
+    # Throughput restarts (2 then 4); EFC keeps counting: (2 + 4) / 2 = 3 at the end.
+    assert out[CYC.test_cumulated_capacity_throughput].to_list()[-1] == pytest.approx(
+        4.0
+    )
+    assert out[CYC.equivalent_full_cycles].to_list()[-1] == pytest.approx(3.0)
+    assert out[CYC.equivalent_full_cycles].diff().drop_nulls().min() >= 0.0
