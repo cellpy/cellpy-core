@@ -4,11 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-14
+
 - `equivalent_full_cycles` (summary and raw) and `normalized_cycle_index` keep
   counting across `test_id` in row order, so they work as a life axis on a cell
   with many tests. `test_cumulated_*` columns, coulombic efficiency and the loss
   columns still restart at each test. A single-test cell gives the same numbers
-  as before. Stored `.cellpy` summaries are not rewritten. (jepegit/cellpy#1296)
+  as before. Stored `.cellpy` summaries are not rewritten. (jepegit/cellpy#1296, #159)
 
 ## [0.2.7] - 2026-12-03
 
