@@ -1174,7 +1174,11 @@ def equivalent_cycles_to_summary(
     """Add the ``normalized_cycle_index`` (equivalent cycles) column to the summary.
 
     Polars-native:
-    ``normalized_cycle_index = test_cumulated_charge_capacity / nom_cap_abs``.
+    ``normalized_cycle_index = cum_sum(charge_capacity) / nom_cap_abs``, in
+    summary row order. It keeps counting across ``test_id`` so it works as a
+    life axis on a cell with many tests (jepegit/cellpy#1296). The per-test
+    ``test_cumulated_charge_capacity`` still restarts at each test; for a
+    single test the two give the same value.
 
     Args:
         data (Data): The data object.
@@ -1210,7 +1214,7 @@ def equivalent_cycles_to_summary(
         )
 
     data.summary = summary.with_columns(
-        (pl.col(headers_summary.test_cumulated_charge_capacity) / nom_cap_abs).alias(
+        (pl.col(headers_summary.charge_capacity).cum_sum() / nom_cap_abs).alias(
             headers_summary.normalized_cycle_index
         )
     )
@@ -1231,8 +1235,11 @@ def throughput_to_raw(
     (trapezoidal ``sum(|current| * dt)``, cumulated per test) and derives the
     equivalent full cycles (EFC) from it (issue #138):
 
-    - ``test_cumulated_capacity_throughput = cum_sum(mean(|I|) * dt * conversion_factor)``
-    - ``equivalent_full_cycles = test_cumulated_capacity_throughput / (2 * nom_cap_abs)``
+    - ``test_cumulated_capacity_throughput = cum_sum(mean(|I|) * dt * conversion_factor)``,
+      restarting at each ``test_id``
+    - ``equivalent_full_cycles = cum_sum(mean(|I|) * dt * conversion_factor) / (2 * nom_cap_abs)``
+      over the whole frame in row order, so it keeps counting across
+      ``test_id`` (jepegit/cellpy#1296)
 
     Works on continuous time-series data (e.g. BMS / field datasets) without
     any step table, summary, or cycle boundaries. Negative time deltas (file
@@ -1305,12 +1312,12 @@ def throughput_to_raw(
     throughput_col = hdr_out.test_cumulated_capacity_throughput
     raw = (
         raw.with_columns(increment.alias(throughput_col))
-        .with_columns(_over(pl.col(throughput_col).cum_sum()).alias(throughput_col))
         .with_columns(
-            (pl.col(throughput_col) / (2.0 * nom_cap_abs)).alias(
+            (pl.col(throughput_col).cum_sum() / (2.0 * nom_cap_abs)).alias(
                 hdr_out.equivalent_full_cycles
             )
         )
+        .with_columns(_over(pl.col(throughput_col).cum_sum()).alias(throughput_col))
     )
 
     data.raw = raw.to_pandas() if was_pandas else raw
@@ -1331,8 +1338,11 @@ def efc_to_summary(
     Polars-native (issue #138):
 
     - ``test_cumulated_capacity_throughput = test_cumulated_charge_capacity +
-      test_cumulated_discharge_capacity``
-    - ``equivalent_full_cycles = test_cumulated_capacity_throughput / (2 * nom_cap_abs)``
+      test_cumulated_discharge_capacity`` (restarts at each ``test_id``)
+    - ``equivalent_full_cycles = (cum_sum(charge_capacity) +
+      cum_sum(discharge_capacity)) / (2 * nom_cap_abs)`` in summary row order,
+      so it keeps counting across ``test_id`` (jepegit/cellpy#1296). For a
+      single test this equals the per-test throughput over ``2 * nom_cap_abs``.
 
     The throughput is capacity-based (same unit as the summary capacities, so
     ``nom_cap_abs`` must be in that unit); for raw current-integration on
@@ -1378,7 +1388,10 @@ def efc_to_summary(
         ).alias(headers_summary.test_cumulated_capacity_throughput)
     ).with_columns(
         (
-            pl.col(headers_summary.test_cumulated_capacity_throughput)
+            (
+                pl.col(headers_summary.charge_capacity).cum_sum()
+                + pl.col(headers_summary.discharge_capacity).cum_sum()
+            )
             / (2.0 * nom_cap_abs)
         ).alias(headers_summary.equivalent_full_cycles)
     )
