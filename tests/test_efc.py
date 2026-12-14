@@ -267,9 +267,10 @@ def test_single_test_efc_is_unchanged():
     data = _two_test_summary()
     data.summary = data.summary.filter(pl.col(CYC.test_id) == 0)
     out = efc_to_summary(data, nom_cap_abs=10.0).summary
-    assert out[CYC.equivalent_full_cycles].to_list() == (
-        out[CYC.test_cumulated_capacity_throughput] / 20.0
-    ).to_list()
+    assert (
+        out[CYC.equivalent_full_cycles].to_list()
+        == (out[CYC.test_cumulated_capacity_throughput] / 20.0).to_list()
+    )
 
 
 def test_throughput_to_raw_efc_continues_across_tests():
@@ -283,6 +284,8 @@ def test_throughput_to_raw_efc_continues_across_tests():
     )
     out = throughput_to_raw(data, nom_cap_abs=1.0).raw
     # Throughput restarts (2 then 4); EFC keeps counting: (2 + 4) / 2 = 3 at the end.
-    assert out[CYC.test_cumulated_capacity_throughput].to_list()[-1] == pytest.approx(4.0)
+    assert out[CYC.test_cumulated_capacity_throughput].to_list()[-1] == pytest.approx(
+        4.0
+    )
     assert out[CYC.equivalent_full_cycles].to_list()[-1] == pytest.approx(3.0)
     assert out[CYC.equivalent_full_cycles].diff().drop_nulls().min() >= 0.0
