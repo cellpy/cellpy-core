@@ -19,6 +19,15 @@ from cellpycore.config import (
 from cellpycore.exceptions import NoDataFound
 from cellpycore.extractors import LastIRExtractor, SummaryExtractor
 from cellpycore.legacy import CellpyLimits
+from cellpycore.step_stats import (
+    _ensure_test_id,
+    _require_columns,
+    _require_step_key_columns,
+    partial_step_stats,
+    state_bases,
+    state_keys,
+    sub_step_column,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,21 +60,6 @@ DIGITS_C_RATE = 5
 # ``avr``). ``delta`` is computed separately (it needs first + last).
 _STATS = ("mean", "std", "min", "max", "first", "last")
 
-# Mapping of native raw signal columns -> native step-table base name. The
-# cumulative (per-cycle) capacities/energies become the step-table capacity
-# aggregates; per-step capacity is the in-step ``delta``.
-_SIGNAL_BASES = (
-    ("datapoint_num", "datapoint_num"),
-    ("test_time", "test_time"),
-    ("step_time", "step_time"),
-    ("current", "current"),
-    ("potential", "potential"),
-    ("cumulative_charge_capacity", "charge_capacity"),
-    ("cumulative_discharge_capacity", "discharge_capacity"),
-    ("internal_resistance", "internal_resistance"),
-    ("ref_potential", "ref_potential"),
-)
-
 
 def _require_frame(frame, name: str) -> None:
     """Raise ``NoDataFound`` when a required input frame is missing."""
@@ -73,37 +67,6 @@ def _require_frame(frame, name: str) -> None:
         raise NoDataFound(
             f"data.{name} is missing; the engine needs a populated ``{name}`` frame"
         )
-
-
-def _require_columns(frame: "pl.DataFrame", required: dict, frame_name: str) -> None:
-    """Raise ``ValueError`` naming every required column missing from ``frame``.
-
-    Args:
-        frame: The (polars) frame to check.
-        required: Mapping of schema attribute name -> resolved column name.
-        frame_name: Label used in the error message (e.g. ``"raw"``).
-    """
-    missing = [
-        f"'{col}' (schema attribute ``{attr}``)"
-        for attr, col in required.items()
-        if col not in frame.columns
-    ]
-    if missing:
-        raise ValueError(
-            f"data.{frame_name} is missing required column(s): " + ", ".join(missing)
-        )
-
-
-def _ensure_test_id(frame: "pl.DataFrame", test_id_col: str) -> "pl.DataFrame":
-    """Return ``frame`` with a ``test_id`` column, defaulting to ``0`` when absent.
-
-    A single unmerged test has no explicit ``test_id``; materializing a constant
-    ``0`` keeps the step/cycle tables carrying the key (and the composite group
-    keys well-defined) while being behaviour-preserving.
-    """
-    if test_id_col in frame.columns:
-        return frame
-    return frame.with_columns(pl.lit(0, dtype=pl.Int64).alias(test_id_col))
 
 
 def _group_keys(frame: "pl.DataFrame", base_keys: list, test_id_col: str) -> list:
@@ -608,91 +571,114 @@ def make_step_table(
     """
     if schema is None:
         schema = default_schema()
-    if raw_limits is None:
-        raw_limits = asdict(CellpyLimits())
     nhdr = schema.raw
-    shdr = schema.step
 
     _require_frame(data.raw, "raw")
     raw = data.raw
     # The engine is polars-native; accept a pandas frame for convenience.
     if not isinstance(raw, pl.DataFrame):
         raw = pl.from_pandas(raw)
-    _require_columns(
-        raw,
-        {
-            "datapoint_num": nhdr.datapoint_num,
-            "cycle_num": nhdr.cycle_num,
-            "step_num": nhdr.step_num,
-        },
-        "raw",
-    )
-
-    # Ensure a per-test key so the step table always carries ``test_id`` and the
-    # group key is composite (``0`` for a single unmerged test).
-    raw = _ensure_test_id(raw, nhdr.test_id)
+    _require_step_key_columns(raw, nhdr)
 
     if from_data_point is not None:
         raw = raw.filter(pl.col(nhdr.datapoint_num) >= from_data_point)
 
-    # Sort by datapoint so per-step first()/last() are well-defined.
-    raw = raw.sort(nhdr.datapoint_num)
-
-    # Resolve which native raw signals are present (mapping each to its
-    # step-table base name). Cumulative capacities/energies feed the capacity
-    # aggregates; the per-step capacity is the in-step ``delta``.
-    raw_for_base = {
-        "datapoint_num": nhdr.datapoint_num,
-        "test_time": nhdr.test_time,
-        "step_time": nhdr.step_time,
-        "current": nhdr.current,
-        "potential": nhdr.potential,
-        "cumulative_charge_capacity": nhdr.cumulative_charge_capacity,
-        "cumulative_discharge_capacity": nhdr.cumulative_discharge_capacity,
-        "internal_resistance": nhdr.internal_resistance,
-        "ref_potential": nhdr.ref_potential,
-    }
-    # Skip Null-dtype columns (all-null placeholders, e.g. an unpopulated
-    # ref_potential in a harmonized frame): aggregating them crashes polars
-    # and their statistics would be meaningless anyway.
-    signals = [
-        (raw_for_base[raw_attr], base)
-        for raw_attr, base in _SIGNAL_BASES
-        if raw_for_base[raw_attr] in raw.columns
-        and raw.schema[raw_for_base[raw_attr]] != pl.Null
-    ]
-
-    # sub-step is a constant 1 for now (real sub-step support comes later).
-    sub_col = nhdr.step_num + "__sub"
-    raw = raw.with_columns(pl.lit(1).alias(sub_col))
-
+    # One code path for whole-table and chunked use: aggregate the raw rows
+    # into the mergeable per-step state, then finish that into the step table.
     if skip_steps is not None:
         logger.debug(f"omitting steps {skip_steps}")
-        raw = raw.filter(~pl.col(nhdr.step_num).is_in(skip_steps))
+    state = partial_step_stats(raw, schema=schema, usteps=usteps, skip_steps=skip_steps)
+    steps = finish_step_stats(
+        state,
+        schema=schema,
+        step_specifications=step_specifications,
+        short=short,
+        override_step_types=override_step_types,
+        override_raw_limits=override_raw_limits,
+        sort_rows=sort_rows,
+        raw_limits=raw_limits,
+    )
 
-    by = [nhdr.test_id, nhdr.cycle_num, nhdr.step_num, sub_col]
-    if usteps:
-        raw = raw.with_columns(
-            (pl.col(nhdr.step_num).diff().fill_null(1) != 0)
-            .cast(pl.Int64)
-            .cum_sum()
-            .alias("ustep")
-        )
-        by = by + ["ustep"]
+    if from_data_point is not None:
+        return steps
+    data.steps = steps
+    return data
 
-    agg_exprs = []
-    for col, base in signals:
-        for stat in _STATS:
-            agg_exprs.append(getattr(pl.col(col), stat)().alias(f"{base}_{stat}"))
 
-    steps = raw.group_by(by, maintain_order=True).agg(agg_exprs)
-    steps = steps.with_columns([_delta_expr(base) for _, base in signals])
+def _finished_stat_expr(base: str, stat: str) -> pl.Expr:
+    """Return the step-table column ``<base>_<stat>`` from the state columns.
+
+    Every statistic is carried in the state as is, except ``std``: the state
+    holds the (mergeable) sample variance, whose square root is the standard
+    deviation polars' ``std()`` gives (``ddof=1``, null for fewer than two
+    values).
+    """
+    if stat == "std":
+        return pl.col(f"{base}_var").sqrt().alias(f"{base}_std")
+    return pl.col(f"{base}_{stat}")
+
+
+def finish_step_stats(
+    state: "pl.DataFrame",
+    *,
+    schema: Optional[Schema] = None,
+    step_specifications=None,
+    short=False,
+    override_step_types=None,
+    override_raw_limits=None,
+    sort_rows=True,
+    raw_limits: Optional[dict] = None,
+) -> "pl.DataFrame":
+    """Turn a mergeable per-step state into the step table.
+
+    This is the second half of :func:`make_step_table`: it takes the state
+    made by :func:`~cellpycore.step_stats.partial_step_stats` (possibly folded
+    over many raw chunks with :func:`~cellpycore.step_stats.merge_step_stats`)
+    and adds what a step table needs on top of the aggregates: ``std``, the
+    ``delta`` columns, the step classification and the step-schema key names.
+    The state is not modified, so it can be merged further and finished again.
+
+    States of disjoint sets of step groups (e.g. different cycles) may be
+    finished separately and the resulting tables concatenated.
+
+    Args:
+        state: The state frame (see :mod:`cellpycore.step_stats`).
+        schema: The column-header schema the state was built with. Defaults to
+            the native cellpy-core schema when not provided.
+        step_specifications (pandas.DataFrame): step specifications
+        short (bool): step specifications in short format
+        override_step_types (dict): override the provided step types, for
+            example set all steps with step number 5 to "charge" by providing
+            {5: "charge"}.
+        override_raw_limits (dict): override the instrument limits
+            (resolution), for example set 'current_hard' to 0.1 by providing
+            {'current_hard': 0.1}.
+        sort_rows (bool): sort the rows by the start time of the steps.
+        raw_limits (dict): the raw limits (resolution) for the instrument.
+            Defaults to a fresh copy of ``DEFAULT_RAW_LIMITS``.
+
+    Returns:
+        The step table, identical in columns, dtypes and row order to what
+        :func:`make_step_table` returns for the same raw rows. The per-step
+        C-rate is not included; append it with :func:`add_step_c_rate` (on a
+        ``Data`` object) when needed.
+    """
+    if schema is None:
+        schema = default_schema()
+    if raw_limits is None:
+        raw_limits = asdict(CellpyLimits())
+    nhdr = schema.raw
+    shdr = schema.step
+
+    keys = state_keys(state, nhdr)
+    bases = state_bases(state)
+    stat_exprs = [_finished_stat_expr(base, stat) for base in bases for stat in _STATS]
     # Mirror pandas groupby key ordering (ascending) for stable row positions.
-    steps = steps.sort(by)
+    steps = state.sort(keys).select(keys + stat_exprs)
+    steps = steps.with_columns([_delta_expr(base) for base in bases])
 
-    bases = {base for _, base in signals}
     step_type = _classify_steps(
-        bases,
+        set(bases),
         step_specifications,
         short,
         override_step_types,
@@ -717,7 +703,7 @@ def make_step_table(
     rename_keys = {
         nhdr.cycle_num: shdr.cycle_num,
         nhdr.step_num: shdr.step_num,
-        sub_col: shdr.sub_step_num,
+        sub_step_column(nhdr): shdr.sub_step_num,
     }
     if nhdr.test_id != shdr.test_id:
         rename_keys[nhdr.test_id] = shdr.test_id
@@ -726,11 +712,7 @@ def make_step_table(
     if sort_rows and "test_time_first" in steps.columns:
         logger.debug("sorting the step rows")
         steps = steps.sort("test_time_first")
-
-    if from_data_point is not None:
-        return steps
-    data.steps = steps
-    return data
+    return steps
 
 
 def _resolve_nom_cap_abs(nom_cap_abs: float, nom_cap: Optional[float]) -> float:

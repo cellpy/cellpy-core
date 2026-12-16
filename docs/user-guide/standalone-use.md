@@ -183,6 +183,60 @@ under the normal convention — that is the honest value. Run it once the raw
 data is complete; incremental appends (`update_data`) key on the cycler's own
 counter.
 
+### Building the step table from chunks of raw data
+
+A step row covers every raw row of a `(test_id, cycle_num, step_num)` group, and
+in cycler loops the same step numbers recur through a whole cycle. To build the
+step table from a file that is too big to hold in memory, reduce each chunk to a
+small per-step *state* and merge the states; no raw rows are kept.
+
+```python
+from cellpycore import partial_step_stats, merge_step_stats, finish_step_stats
+
+state = None
+for chunk in read_raw_in_chunks(path):        # polars frames, in datapoint order
+    part = partial_step_stats(chunk)          # one row per step group in the chunk
+    state = part if state is None else merge_step_stats(state, part)
+
+steps = finish_step_stats(state)              # same table as make_step_table
+```
+
+- The result equals `make_step_table` on the concatenated raw rows: keys, min,
+  max, first, last, deltas and step types exactly; mean and std within
+  floating-point rounding (a std of exactly `0.0` may come back as about
+  `1e-16` times the signal).
+- Chunks may be cut anywhere, also in the middle of a step. Later chunks must
+  hold higher datapoint numbers, and all chunks need the same columns and dtypes
+  (`cast_raw_frame`).
+- `partial_step_stats` takes the grouping options of `make_step_table`
+  (`usteps`, `skip_steps`); `finish_step_stats` takes the classification options
+  (`step_specifications`, `short`, `override_step_types`,
+  `override_raw_limits`, `raw_limits`, `sort_rows`).
+- The state stays usable after `finish_step_stats`, so a growing file can be
+  finished after every chunk.
+
+`make_summary` only reads the raw row at the end of each cycle (and
+`ir_to_summary` the last row of each step). Those values are already in the
+step table, so the summary can be built without the raw data too:
+
+```python
+import polars as pl
+from cellpycore import Data, make_summary
+
+step_ends = steps.select(
+    "test_id", "cycle_num", "step_num",
+    pl.col("datapoint_num_last").alias("datapoint_num"),
+    pl.col("test_time_last").alias("test_time"),
+    pl.col("charge_capacity_last").alias("cumulative_charge_capacity"),
+    pl.col("discharge_capacity_last").alias("cumulative_discharge_capacity"),
+    pl.col("internal_resistance_last").alias("internal_resistance"),  # for ir_to_summary
+).sort("datapoint_num")
+
+data = Data()
+data.raw, data.steps = step_ends, steps
+data = make_summary(data)
+```
+
 ## The class-free alternative
 
 The engine functions in `cellpycore.summarizers` work directly on a `Data`
