@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-16
+
 - Build the step table chunk by chunk: `partial_step_stats` reduces a chunk of
   raw rows to a small per-step state, `merge_step_stats` combines the states of
   consecutive chunks and `finish_step_stats` turns the result into the step
