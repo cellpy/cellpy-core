@@ -9,6 +9,9 @@ Symbols below match `cellpycore.__all__` — the supported top-level import surf
         - OldCellpyCellCore
         - Data
         - make_step_table
+        - partial_step_stats
+        - merge_step_stats
+        - finish_step_stats
         - add_step_c_rate
         - make_summary
         - merge_data

@@ -3,7 +3,9 @@
 The public, stable surface is the curated set of names re-exported here:
 the cell classes (``CellpyCellCore``, its legacy bridge ``OldCellpyCellCore``),
 the ``Data`` container, the engine entry points (``make_step_table``,
-``add_step_c_rate``, ``make_summary``, ``renumber_cycles``), the column-header
+``add_step_c_rate``, ``make_summary``, ``renumber_cycles``), the chunk-wise
+step-table builders (``partial_step_stats``, ``merge_step_stats``,
+``finish_step_stats``), the column-header
 schema types, and the package exceptions. Everything else (``units``, ``timestamps``, ``legacy``, ``metadata``,
 ``testing`` ...) remains importable as submodules but is not part of the
 guaranteed top-level API.
@@ -28,8 +30,10 @@ from cellpycore.config import (
 )
 from cellpycore.exceptions import CellpyError, NoDataFound
 from cellpycore.merge import merge_data, update_data
+from cellpycore.step_stats import merge_step_stats, partial_step_stats
 from cellpycore.summarizers import (
     add_step_c_rate,
+    finish_step_stats,
     make_step_table,
     make_summary,
     renumber_cycles,
@@ -55,9 +59,12 @@ __all__ = [
     "add_step_c_rate",
     "cast_raw_frame",
     "default_schema",
+    "finish_step_stats",
     "make_step_table",
     "make_summary",
     "merge_data",
+    "merge_step_stats",
+    "partial_step_stats",
     "renumber_cycles",
     "update_data",
     "validate_raw_frame",

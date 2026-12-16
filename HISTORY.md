@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Build the step table chunk by chunk: `partial_step_stats` reduces a chunk of
+  raw rows to a small per-step state, `merge_step_stats` combines the states of
+  consecutive chunks and `finish_step_stats` turns the result into the step
+  table (all three re-exported top-level; state layout in
+  `cellpycore.step_stats`). A caller that reads a large file in chunks no longer
+  has to hold a whole cycle of raw rows to aggregate steps whose numbers recur
+  through the cycle. The result equals `make_step_table` on the whole raw frame:
+  keys, min, max, first, last, deltas and step types exactly, mean and std
+  within floating-point rounding. `make_step_table` now runs the same code
+  (`finish(partial(raw))`) and returns the same table as before.
+  (jepegit/cellpy#1314)
+
 ## [0.2.8] - 2026-12-14
 
 - `equivalent_full_cycles` (summary and raw) and `normalized_cycle_index` keep

@@ -511,7 +511,7 @@ class StepCols(Cols):
     Note:
         Attributes name the **native output columns** for the default contract.
         The step engine builds aggregates as ``<base>_<stat>`` where ``<base>``
-        comes from the raw signal stems in ``summarizers._SIGNAL_BASES``
+        comes from the raw signal stems in ``step_stats._SIGNAL_BASES``
         (``current``, ``potential``, ``charge_capacity``, …) and ``<stat>`` is
         one of ``mean``, ``std``, ``min``, ``max``, ``first``, ``last``, or
         ``delta``. Custom ``StepCols.current_mean`` (etc.) does **not** retarget
