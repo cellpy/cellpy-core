@@ -248,6 +248,77 @@ class CycleType(StrEnum):
     CHARACTERIZATION = "Characterization"
 
 
+class UnitKind(StrEnum):
+    """What a column measures, and thereby which unit its values are in.
+
+    A kind and not a fixed unit, because the unit differs between cells: one
+    tester gives the current in A and another in mA. The kinds that depend on the
+    cell are named after the attributes of
+    :class:`~cellpycore.units.spec.CellpyUnits`, so the unit is
+    ``getattr(units, column.kind)``.
+
+    Attributes:
+        CURRENT, CHARGE, VOLTAGE, TIME, RESISTANCE, POWER, ENERGY, TEMPERATURE,
+            PRESSURE: The unit is the attribute of that name in the units of the cell.
+        PERCENT (``"percent"``): Always percent.
+        C_RATE (``"c_rate"``): Always per hour.
+        TIMESTAMP (``"timestamp"``): Always nanoseconds since the Unix epoch, UTC.
+        NONE (``"none"``): No unit (numbers, labels, flags and ratios).
+    """
+
+    CURRENT = "current"
+    CHARGE = "charge"
+    VOLTAGE = "voltage"
+    TIME = "time"
+    RESISTANCE = "resistance"
+    POWER = "power"
+    ENERGY = "energy"
+    TEMPERATURE = "temperature"
+    PRESSURE = "pressure"
+    PERCENT = "percent"
+    C_RATE = "c_rate"
+    TIMESTAMP = "timestamp"
+    NONE = "none"
+
+
+class Column(str):
+    """A column name that also knows its unit kind and dtype.
+
+    It is a plain ``str`` in every other respect, so it can be used directly as a
+    column name in polars and pandas. Strings made from it (``f"{column}_mean"``)
+    are ordinary strings.
+
+    Attributes:
+        kind (UnitKind): What the column measures.
+        dtype_name (str): Name of the polars dtype, e.g. ``"Float64"``.
+
+    Example:
+        >>> potential = RawCols().potential
+        >>> potential == "potential", str(potential.kind)
+        (True, 'voltage')
+    """
+
+    kind: UnitKind
+    dtype_name: str
+
+    def __new__(cls, name: str, dtype_name: str, kind: UnitKind = UnitKind.NONE):
+        column = super().__new__(cls, name)
+        column.dtype_name = dtype_name
+        column.kind = kind
+        return column
+
+    def __getnewargs__(self) -> tuple:
+        """Arguments used to rebuild the column when it is copied or unpickled."""
+        return str(self), self.dtype_name, self.kind
+
+    @property
+    def dtype(self) -> "pl.DataType":
+        """The polars dtype (polars is only imported when this is used)."""
+        import polars as pl
+
+        return getattr(pl, self.dtype_name)
+
+
 @dataclass
 class BaseCols:
     """Shared base for all column-header objects.
@@ -258,6 +329,14 @@ class BaseCols:
     """
 
     __version__: str = "0.1.0"
+
+    def __init_subclass__(cls, **kwargs):
+        """Let a column renamed with a plain ``str`` keep its unit kind and dtype."""
+        super().__init_subclass__(**kwargs)
+        for attr, name in list(vars(cls).items()):
+            inherited = getattr(super(cls, cls), attr, None)
+            if isinstance(inherited, Column) and type(name) is str:
+                setattr(cls, attr, Column(name, inherited.dtype_name, inherited.kind))
 
     def __getitem__(self, key: str) -> str:
         """Allow for bracket notation"""
@@ -342,9 +421,12 @@ class Schema:
     module-level globals. This is what makes the engine schema-agnostic and
     thread-safe: each cell carries its own schema.
 
-    Units are handled by value (the engine multiplies by precomputed conversion
-    factors supplied by the caller), so units are deliberately not part of the
-    schema.
+    Each native column also carries its dtype and its unit *kind* (see
+    :class:`Column` and :class:`UnitKind`), so that consumers can label axes and
+    exports without a separate table of column units. The schema holds no actual
+    units, on purpose: they differ between cells, while the schema is the same.
+    The engine does not read the kinds. It handles units by value, and multiplies
+    by precomputed conversion factors supplied by the caller.
     """
 
     raw: BaseCols
@@ -364,101 +446,215 @@ class CycleCols(Cols):
     # the composite ``(test_id, cycle_num, …)`` group key so merged objects
     # holding many tests never mix cycles across tests. Defaults to ``0`` for a
     # single unmerged test.
-    test_id: str = "test_id"
-    cycle_num: str = "cycle_num"
-    mask: str = "mask"
-    datapoint_num_first: str = "datapoint_num_first"
-    datapoint_num_last: str = "datapoint_num_last"
+    test_id: Column = Column("test_id", "Int64")
+    cycle_num: Column = Column("cycle_num", "Int64")
+    mask: Column = Column("mask", "Boolean")
+    datapoint_num_first: Column = Column("datapoint_num_first", "Int64")
+    datapoint_num_last: Column = Column("datapoint_num_last", "Int64")
     # Absolute timestamps: int64 nanoseconds since the Unix epoch, UTC (see
     # cellpycore.timestamps for ns <-> seconds / datetime conversion helpers).
-    first_epoch_time_utc: str = "first_epoch_time_utc"
-    last_epoch_time_utc: str = "last_epoch_time_utc"
-    first_test_time: str = "first_test_time"
-    last_test_time: str = "last_test_time"
-    cycle_duration: str = "cycle_duration"
-    charge_duration: str = "charge_duration"
-    discharge_duration: str = "discharge_duration"
-    rest_duration: str = "rest_duration"
-    charge_capacity: str = "charge_capacity"
-    discharge_capacity: str = "discharge_capacity"
-    charge_capacity_loss: str = "charge_capacity_loss"
-    discharge_capacity_loss: str = "discharge_capacity_loss"
-    coulombic_difference: str = "coulombic_difference"
-    coulombic_efficiency: str = "coulombic_efficiency"
-    test_cumulated_charge_capacity: str = "test_cumulated_charge_capacity"
-    test_cumulated_discharge_capacity: str = "test_cumulated_discharge_capacity"
-    test_cumulated_coulombic_difference: str = "test_cumulated_coulombic_difference"
-    test_cumulated_charge_capacity_loss: str = "test_cumulated_charge_capacity_loss"
-    test_cumulated_discharge_capacity_loss: str = (
-        "test_cumulated_discharge_capacity_loss"
+    first_epoch_time_utc: Column = Column(
+        "first_epoch_time_utc", "Int64", UnitKind.TIMESTAMP
     )
-    test_net_capacity: str = "test_net_capacity"
-    charge_energy: str = "charge_energy"
-    discharge_energy: str = "discharge_energy"
-    cycle_net_energy: str = "cycle_net_energy"
-    energy_efficiency: str = "energy_efficiency"
-    test_cumulated_charge_energy: str = "test_cumulated_charge_energy"
-    test_cumulated_discharge_energy: str = "test_cumulated_discharge_energy"
-    test_net_energy: str = "test_net_energy"
-    current_charge_mean: str = "current_charge_mean"
-    current_charge_mean_tw: str = "current_charge_mean_tw"
-    current_charge_mean_cw: str = "current_charge_mean_cw"
-    current_charge_max: str = "current_charge_max"
-    current_charge_min: str = "current_charge_min"
-    current_discharge_mean: str = "current_discharge_mean"
-    current_discharge_mean_tw: str = "current_discharge_mean_tw"
-    current_discharge_mean_cw: str = "current_discharge_mean_cw"
-    current_discharge_max: str = "current_discharge_max"
-    current_discharge_min: str = "current_discharge_min"
-    potential_charge_mean: str = "potential_charge_mean"
-    potential_charge_mean_tw: str = "potential_charge_mean_tw"
-    potential_charge_mean_cw: str = "potential_charge_mean_cw"
-    potential_charge_max: str = "potential_charge_max"
-    potential_charge_min: str = "potential_charge_min"
-    potential_discharge_mean: str = "potential_discharge_mean"
-    potential_discharge_mean_tw: str = "potential_discharge_mean_tw"
-    potential_discharge_mean_cw: str = "potential_discharge_mean_cw"
-    potential_discharge_max: str = "potential_discharge_max"
-    potential_discharge_min: str = "potential_discharge_min"
-    potential_start_charge: str = "potential_start_charge"
-    potential_end_charge: str = "potential_end_charge"
-    potential_start_discharge: str = "potential_start_discharge"
-    potential_end_discharge: str = "potential_end_discharge"
-    voltage_efficiency: str = "voltage_efficiency"
-    power_charge_mean: str = "power_charge_mean"
-    power_charge_mean_tw: str = "power_charge_mean_tw"
-    power_charge_mean_cw: str = "power_charge_mean_cw"
-    power_charge_max: str = "power_charge_max"
-    power_charge_min: str = "power_charge_min"
-    power_discharge_mean: str = "power_discharge_mean"
-    power_discharge_mean_tw: str = "power_discharge_mean_tw"
-    power_discharge_mean_cw: str = "power_discharge_mean_cw"
-    power_discharge_max: str = "power_discharge_max"
-    power_discharge_min: str = "power_discharge_min"
-    ir_start_charge: str = "ir_start_charge"
-    ir_end_charge: str = "ir_end_charge"
-    ir_start_discharge: str = "ir_start_discharge"
-    ir_end_discharge: str = "ir_end_discharge"
-    relaxation_potential_charge: str = "relaxation_potential_charge"
-    relaxation_potential_discharge: str = "relaxation_potential_discharge"
-    open_circuit_potential_charge: str = "open_circuit_potential_charge"
-    open_circuit_potential_discharge: str = "open_circuit_potential_discharge"
-    cv_share: str = "cv_share"
-    cv_charge_capacity: str = "cv_charge_capacity"
-    cv_charge_energy: str = "cv_charge_energy"
-    cv_charge_time: str = "cv_charge_time"
-    cc_charge_capacity: str = "cc_charge_capacity"
-    cc_charge_energy: str = "cc_charge_energy"
-    cc_charge_time: str = "cc_charge_time"
+    last_epoch_time_utc: Column = Column(
+        "last_epoch_time_utc", "Int64", UnitKind.TIMESTAMP
+    )
+    first_test_time: Column = Column("first_test_time", "Float64", UnitKind.TIME)
+    last_test_time: Column = Column("last_test_time", "Float64", UnitKind.TIME)
+    cycle_duration: Column = Column("cycle_duration", "Float64", UnitKind.TIME)
+    charge_duration: Column = Column("charge_duration", "Float64", UnitKind.TIME)
+    discharge_duration: Column = Column("discharge_duration", "Float64", UnitKind.TIME)
+    rest_duration: Column = Column("rest_duration", "Float64", UnitKind.TIME)
+    charge_capacity: Column = Column("charge_capacity", "Float64", UnitKind.CHARGE)
+    discharge_capacity: Column = Column(
+        "discharge_capacity", "Float64", UnitKind.CHARGE
+    )
+    charge_capacity_loss: Column = Column(
+        "charge_capacity_loss", "Float64", UnitKind.CHARGE
+    )
+    discharge_capacity_loss: Column = Column(
+        "discharge_capacity_loss", "Float64", UnitKind.CHARGE
+    )
+    coulombic_difference: Column = Column(
+        "coulombic_difference", "Float64", UnitKind.CHARGE
+    )
+    coulombic_efficiency: Column = Column(
+        "coulombic_efficiency", "Float64", UnitKind.PERCENT
+    )
+    test_cumulated_charge_capacity: Column = Column(
+        "test_cumulated_charge_capacity", "Float64", UnitKind.CHARGE
+    )
+    test_cumulated_discharge_capacity: Column = Column(
+        "test_cumulated_discharge_capacity", "Float64", UnitKind.CHARGE
+    )
+    test_cumulated_coulombic_difference: Column = Column(
+        "test_cumulated_coulombic_difference", "Float64", UnitKind.CHARGE
+    )
+    test_cumulated_charge_capacity_loss: Column = Column(
+        "test_cumulated_charge_capacity_loss", "Float64", UnitKind.CHARGE
+    )
+    test_cumulated_discharge_capacity_loss: Column = Column(
+        "test_cumulated_discharge_capacity_loss", "Float64", UnitKind.CHARGE
+    )
+    test_net_capacity: Column = Column("test_net_capacity", "Float64", UnitKind.CHARGE)
+    charge_energy: Column = Column("charge_energy", "Float64", UnitKind.ENERGY)
+    discharge_energy: Column = Column("discharge_energy", "Float64", UnitKind.ENERGY)
+    cycle_net_energy: Column = Column("cycle_net_energy", "Float64", UnitKind.ENERGY)
+    energy_efficiency: Column = Column("energy_efficiency", "Float64", UnitKind.PERCENT)
+    test_cumulated_charge_energy: Column = Column(
+        "test_cumulated_charge_energy", "Float64", UnitKind.ENERGY
+    )
+    test_cumulated_discharge_energy: Column = Column(
+        "test_cumulated_discharge_energy", "Float64", UnitKind.ENERGY
+    )
+    test_net_energy: Column = Column("test_net_energy", "Float64", UnitKind.ENERGY)
+    current_charge_mean: Column = Column(
+        "current_charge_mean", "Float64", UnitKind.CURRENT
+    )
+    current_charge_mean_tw: Column = Column(
+        "current_charge_mean_tw", "Float64", UnitKind.CURRENT
+    )
+    current_charge_mean_cw: Column = Column(
+        "current_charge_mean_cw", "Float64", UnitKind.CURRENT
+    )
+    current_charge_max: Column = Column(
+        "current_charge_max", "Float64", UnitKind.CURRENT
+    )
+    current_charge_min: Column = Column(
+        "current_charge_min", "Float64", UnitKind.CURRENT
+    )
+    current_discharge_mean: Column = Column(
+        "current_discharge_mean", "Float64", UnitKind.CURRENT
+    )
+    current_discharge_mean_tw: Column = Column(
+        "current_discharge_mean_tw", "Float64", UnitKind.CURRENT
+    )
+    current_discharge_mean_cw: Column = Column(
+        "current_discharge_mean_cw", "Float64", UnitKind.CURRENT
+    )
+    current_discharge_max: Column = Column(
+        "current_discharge_max", "Float64", UnitKind.CURRENT
+    )
+    current_discharge_min: Column = Column(
+        "current_discharge_min", "Float64", UnitKind.CURRENT
+    )
+    potential_charge_mean: Column = Column(
+        "potential_charge_mean", "Float64", UnitKind.VOLTAGE
+    )
+    potential_charge_mean_tw: Column = Column(
+        "potential_charge_mean_tw", "Float64", UnitKind.VOLTAGE
+    )
+    potential_charge_mean_cw: Column = Column(
+        "potential_charge_mean_cw", "Float64", UnitKind.VOLTAGE
+    )
+    potential_charge_max: Column = Column(
+        "potential_charge_max", "Float64", UnitKind.VOLTAGE
+    )
+    potential_charge_min: Column = Column(
+        "potential_charge_min", "Float64", UnitKind.VOLTAGE
+    )
+    potential_discharge_mean: Column = Column(
+        "potential_discharge_mean", "Float64", UnitKind.VOLTAGE
+    )
+    potential_discharge_mean_tw: Column = Column(
+        "potential_discharge_mean_tw", "Float64", UnitKind.VOLTAGE
+    )
+    potential_discharge_mean_cw: Column = Column(
+        "potential_discharge_mean_cw", "Float64", UnitKind.VOLTAGE
+    )
+    potential_discharge_max: Column = Column(
+        "potential_discharge_max", "Float64", UnitKind.VOLTAGE
+    )
+    potential_discharge_min: Column = Column(
+        "potential_discharge_min", "Float64", UnitKind.VOLTAGE
+    )
+    potential_start_charge: Column = Column(
+        "potential_start_charge", "Float64", UnitKind.VOLTAGE
+    )
+    potential_end_charge: Column = Column(
+        "potential_end_charge", "Float64", UnitKind.VOLTAGE
+    )
+    potential_start_discharge: Column = Column(
+        "potential_start_discharge", "Float64", UnitKind.VOLTAGE
+    )
+    potential_end_discharge: Column = Column(
+        "potential_end_discharge", "Float64", UnitKind.VOLTAGE
+    )
+    voltage_efficiency: Column = Column(
+        "voltage_efficiency", "Float64", UnitKind.PERCENT
+    )
+    power_charge_mean: Column = Column("power_charge_mean", "Float64", UnitKind.POWER)
+    power_charge_mean_tw: Column = Column(
+        "power_charge_mean_tw", "Float64", UnitKind.POWER
+    )
+    power_charge_mean_cw: Column = Column(
+        "power_charge_mean_cw", "Float64", UnitKind.POWER
+    )
+    power_charge_max: Column = Column("power_charge_max", "Float64", UnitKind.POWER)
+    power_charge_min: Column = Column("power_charge_min", "Float64", UnitKind.POWER)
+    power_discharge_mean: Column = Column(
+        "power_discharge_mean", "Float64", UnitKind.POWER
+    )
+    power_discharge_mean_tw: Column = Column(
+        "power_discharge_mean_tw", "Float64", UnitKind.POWER
+    )
+    power_discharge_mean_cw: Column = Column(
+        "power_discharge_mean_cw", "Float64", UnitKind.POWER
+    )
+    power_discharge_max: Column = Column(
+        "power_discharge_max", "Float64", UnitKind.POWER
+    )
+    power_discharge_min: Column = Column(
+        "power_discharge_min", "Float64", UnitKind.POWER
+    )
+    ir_start_charge: Column = Column("ir_start_charge", "Float64", UnitKind.RESISTANCE)
+    ir_end_charge: Column = Column("ir_end_charge", "Float64", UnitKind.RESISTANCE)
+    ir_start_discharge: Column = Column(
+        "ir_start_discharge", "Float64", UnitKind.RESISTANCE
+    )
+    ir_end_discharge: Column = Column(
+        "ir_end_discharge", "Float64", UnitKind.RESISTANCE
+    )
+    relaxation_potential_charge: Column = Column(
+        "relaxation_potential_charge", "Float64", UnitKind.VOLTAGE
+    )
+    relaxation_potential_discharge: Column = Column(
+        "relaxation_potential_discharge", "Float64", UnitKind.VOLTAGE
+    )
+    open_circuit_potential_charge: Column = Column(
+        "open_circuit_potential_charge", "Float64", UnitKind.VOLTAGE
+    )
+    open_circuit_potential_discharge: Column = Column(
+        "open_circuit_potential_discharge", "Float64", UnitKind.VOLTAGE
+    )
+    cv_share: Column = Column("cv_share", "Float64", UnitKind.PERCENT)
+    cv_charge_capacity: Column = Column(
+        "cv_charge_capacity", "Float64", UnitKind.CHARGE
+    )
+    cv_charge_energy: Column = Column("cv_charge_energy", "Float64", UnitKind.ENERGY)
+    cv_charge_time: Column = Column("cv_charge_time", "Float64", UnitKind.TIME)
+    cc_charge_capacity: Column = Column(
+        "cc_charge_capacity", "Float64", UnitKind.CHARGE
+    )
+    cc_charge_energy: Column = Column("cc_charge_energy", "Float64", UnitKind.ENERGY)
+    cc_charge_time: Column = Column("cc_charge_time", "Float64", UnitKind.TIME)
     # Per-cycle cell-temperature statistics, aggregated from the raw
     # ``aux_temperature_cell`` signal. Declared here (like the per-direction
     # current/potential/power stats above) ahead of engine support; the summary
     # engine does not populate them yet. ``_mean`` / ``_last`` map to the legacy
     # ``temperature_mean`` / ``temperature_last`` summary columns.
-    temperature_cell_mean: str = "temperature_cell_mean"
-    temperature_cell_max: str = "temperature_cell_max"
-    temperature_cell_min: str = "temperature_cell_min"
-    temperature_cell_last: str = "temperature_cell_last"
+    temperature_cell_mean: Column = Column(
+        "temperature_cell_mean", "Float64", UnitKind.TEMPERATURE
+    )
+    temperature_cell_max: Column = Column(
+        "temperature_cell_max", "Float64", UnitKind.TEMPERATURE
+    )
+    temperature_cell_min: Column = Column(
+        "temperature_cell_min", "Float64", UnitKind.TEMPERATURE
+    )
+    temperature_cell_last: Column = Column(
+        "temperature_cell_last", "Float64", UnitKind.TEMPERATURE
+    )
     # Derived/scaled columns produced by the standalone native summary path
     # (``add_scaled_summary_columns`` + the C-rate / IR helpers). These were
     # previously legacy-only "bridge extras" (see step-table-polars-migration.md,
@@ -466,15 +662,17 @@ class CycleCols(Cols):
     # is self-sufficient. ``ir_charge`` / ``ir_discharge`` are the behaviour-
     # preserving single-value IR targets (the four ``ir_start/end_*`` columns
     # above remain reserved for the richer future IR model).
-    normalized_cycle_index: str = "normalized_cycle_index"
+    normalized_cycle_index: Column = Column("normalized_cycle_index", "Float64")
     # Throughput-based ageing metrics (issue #138). ``throughput_to_raw`` reuses
     # these same names for the columns it adds to the raw frame.
-    test_cumulated_capacity_throughput: str = "test_cumulated_capacity_throughput"
-    equivalent_full_cycles: str = "equivalent_full_cycles"
-    charge_c_rate: str = "charge_c_rate"
-    discharge_c_rate: str = "discharge_c_rate"
-    ir_charge: str = "ir_charge"
-    ir_discharge: str = "ir_discharge"
+    test_cumulated_capacity_throughput: Column = Column(
+        "test_cumulated_capacity_throughput", "Float64", UnitKind.CHARGE
+    )
+    equivalent_full_cycles: Column = Column("equivalent_full_cycles", "Float64")
+    charge_c_rate: Column = Column("charge_c_rate", "Float64", UnitKind.C_RATE)
+    discharge_c_rate: Column = Column("discharge_c_rate", "Float64", UnitKind.C_RATE)
+    ir_charge: Column = Column("ir_charge", "Float64", UnitKind.RESISTANCE)
+    ir_discharge: Column = Column("ir_discharge", "Float64", UnitKind.RESISTANCE)
 
     @property
     def specific_columns(self) -> list:
@@ -525,93 +723,165 @@ class StepCols(Cols):
     # the composite ``(test_id, cycle_num, step_num, …)`` group key so merged
     # objects holding many tests never mix cycles/steps across tests. Defaults to
     # ``0`` for a single unmerged test.
-    test_id: str = "test_id"
-    cycle_num: str = "cycle_num"
-    step_num: str = "step_num"
-    sub_step_num: str = "sub_step_num"
+    test_id: Column = Column("test_id", "Int64")
+    cycle_num: Column = Column("cycle_num", "Int64")
+    step_num: Column = Column("step_num", "Int64")
+    sub_step_num: Column = Column("sub_step_num", "Int32")
     # ``step_type`` values draw from the ``StepType`` vocabulary.
-    step_type: str = "step_type"
+    step_type: Column = Column("step_type", "Utf8")
     # ``sub_step_type`` is currently reserved and left unpopulated (the step
     # engine writes null). When used it is expected to draw from the same
     # ``StepType`` vocabulary; its exact semantics are still TBD.
-    sub_step_type: str = "sub_step_type"
-    mask: str = "mask"
-    datapoint_num_first: str = "datapoint_num_first"
-    datapoint_num_last: str = "datapoint_num_last"
-    test_time_first: str = "test_time_first"
-    test_time_last: str = "test_time_last"
-    step_time_mean: str = "step_time_mean"
-    step_time_std: str = "step_time_std"
-    step_time_min: str = "step_time_min"
-    step_time_max: str = "step_time_max"
-    step_time_first: str = "step_time_first"
-    step_time_last: str = "step_time_last"
-    step_time_delta: str = "step_time_delta"
-    current_mean: str = "current_mean"
-    current_std: str = "current_std"
-    current_min: str = "current_min"
-    current_max: str = "current_max"
-    current_first: str = "current_first"
-    current_last: str = "current_last"
-    current_delta: str = "current_delta"
-    potential_mean: str = "potential_mean"
-    potential_std: str = "potential_std"
-    potential_min: str = "potential_min"
-    potential_max: str = "potential_max"
-    potential_first: str = "potential_first"
-    potential_last: str = "potential_last"
-    potential_delta: str = "potential_delta"
-    charge_capacity_mean: str = "charge_capacity_mean"
-    charge_capacity_std: str = "charge_capacity_std"
-    charge_capacity_min: str = "charge_capacity_min"
-    charge_capacity_max: str = "charge_capacity_max"
-    charge_capacity_first: str = "charge_capacity_first"
-    charge_capacity_last: str = "charge_capacity_last"
-    charge_capacity_delta: str = "charge_capacity_delta"
-    discharge_capacity_mean: str = "discharge_capacity_mean"
-    discharge_capacity_std: str = "discharge_capacity_std"
-    discharge_capacity_min: str = "discharge_capacity_min"
-    discharge_capacity_max: str = "discharge_capacity_max"
-    discharge_capacity_first: str = "discharge_capacity_first"
-    discharge_capacity_last: str = "discharge_capacity_last"
-    discharge_capacity_delta: str = "discharge_capacity_delta"
-    power_mean: str = "power_mean"
-    power_std: str = "power_std"
-    power_min: str = "power_min"
-    power_max: str = "power_max"
-    power_first: str = "power_first"
-    power_last: str = "power_last"
-    power_delta: str = "power_delta"
-    charge_energy_mean: str = "charge_energy_mean"
-    charge_energy_std: str = "charge_energy_std"
-    charge_energy_min: str = "charge_energy_min"
-    charge_energy_max: str = "charge_energy_max"
-    charge_energy_first: str = "charge_energy_first"
-    charge_energy_last: str = "charge_energy_last"
-    charge_energy_delta: str = "charge_energy_delta"
-    discharge_energy_mean: str = "discharge_energy_mean"
-    discharge_energy_std: str = "discharge_energy_std"
-    discharge_energy_min: str = "discharge_energy_min"
-    discharge_energy_max: str = "discharge_energy_max"
-    discharge_energy_first: str = "discharge_energy_first"
-    discharge_energy_last: str = "discharge_energy_last"
-    discharge_energy_delta: str = "discharge_energy_delta"
-    internal_resistance_mean: str = "internal_resistance_mean"
-    internal_resistance_std: str = "internal_resistance_std"
-    internal_resistance_min: str = "internal_resistance_min"
-    internal_resistance_max: str = "internal_resistance_max"
-    internal_resistance_first: str = "internal_resistance_first"
-    internal_resistance_last: str = "internal_resistance_last"
-    internal_resistance_delta: str = "internal_resistance_delta"
-    ref_potential_mean: str = "ref_potential_mean"
-    ref_potential_std: str = "ref_potential_std"
-    ref_potential_min: str = "ref_potential_min"
-    ref_potential_max: str = "ref_potential_max"
-    ref_potential_first: str = "ref_potential_first"
-    ref_potential_last: str = "ref_potential_last"
-    ref_potential_delta: str = "ref_potential_delta"
+    sub_step_type: Column = Column("sub_step_type", "Utf8")
+    mask: Column = Column("mask", "Boolean")
+    datapoint_num_first: Column = Column("datapoint_num_first", "Int64")
+    datapoint_num_last: Column = Column("datapoint_num_last", "Int64")
+    test_time_first: Column = Column("test_time_first", "Float64", UnitKind.TIME)
+    test_time_last: Column = Column("test_time_last", "Float64", UnitKind.TIME)
+    step_time_mean: Column = Column("step_time_mean", "Float64", UnitKind.TIME)
+    step_time_std: Column = Column("step_time_std", "Float64", UnitKind.TIME)
+    step_time_min: Column = Column("step_time_min", "Float64", UnitKind.TIME)
+    step_time_max: Column = Column("step_time_max", "Float64", UnitKind.TIME)
+    step_time_first: Column = Column("step_time_first", "Float64", UnitKind.TIME)
+    step_time_last: Column = Column("step_time_last", "Float64", UnitKind.TIME)
+    step_time_delta: Column = Column("step_time_delta", "Float64", UnitKind.PERCENT)
+    current_mean: Column = Column("current_mean", "Float64", UnitKind.CURRENT)
+    current_std: Column = Column("current_std", "Float64", UnitKind.CURRENT)
+    current_min: Column = Column("current_min", "Float64", UnitKind.CURRENT)
+    current_max: Column = Column("current_max", "Float64", UnitKind.CURRENT)
+    current_first: Column = Column("current_first", "Float64", UnitKind.CURRENT)
+    current_last: Column = Column("current_last", "Float64", UnitKind.CURRENT)
+    current_delta: Column = Column("current_delta", "Float64", UnitKind.PERCENT)
+    potential_mean: Column = Column("potential_mean", "Float64", UnitKind.VOLTAGE)
+    potential_std: Column = Column("potential_std", "Float64", UnitKind.VOLTAGE)
+    potential_min: Column = Column("potential_min", "Float64", UnitKind.VOLTAGE)
+    potential_max: Column = Column("potential_max", "Float64", UnitKind.VOLTAGE)
+    potential_first: Column = Column("potential_first", "Float64", UnitKind.VOLTAGE)
+    potential_last: Column = Column("potential_last", "Float64", UnitKind.VOLTAGE)
+    potential_delta: Column = Column("potential_delta", "Float64", UnitKind.PERCENT)
+    charge_capacity_mean: Column = Column(
+        "charge_capacity_mean", "Float64", UnitKind.CHARGE
+    )
+    charge_capacity_std: Column = Column(
+        "charge_capacity_std", "Float64", UnitKind.CHARGE
+    )
+    charge_capacity_min: Column = Column(
+        "charge_capacity_min", "Float64", UnitKind.CHARGE
+    )
+    charge_capacity_max: Column = Column(
+        "charge_capacity_max", "Float64", UnitKind.CHARGE
+    )
+    charge_capacity_first: Column = Column(
+        "charge_capacity_first", "Float64", UnitKind.CHARGE
+    )
+    charge_capacity_last: Column = Column(
+        "charge_capacity_last", "Float64", UnitKind.CHARGE
+    )
+    charge_capacity_delta: Column = Column(
+        "charge_capacity_delta", "Float64", UnitKind.PERCENT
+    )
+    discharge_capacity_mean: Column = Column(
+        "discharge_capacity_mean", "Float64", UnitKind.CHARGE
+    )
+    discharge_capacity_std: Column = Column(
+        "discharge_capacity_std", "Float64", UnitKind.CHARGE
+    )
+    discharge_capacity_min: Column = Column(
+        "discharge_capacity_min", "Float64", UnitKind.CHARGE
+    )
+    discharge_capacity_max: Column = Column(
+        "discharge_capacity_max", "Float64", UnitKind.CHARGE
+    )
+    discharge_capacity_first: Column = Column(
+        "discharge_capacity_first", "Float64", UnitKind.CHARGE
+    )
+    discharge_capacity_last: Column = Column(
+        "discharge_capacity_last", "Float64", UnitKind.CHARGE
+    )
+    discharge_capacity_delta: Column = Column(
+        "discharge_capacity_delta", "Float64", UnitKind.PERCENT
+    )
+    power_mean: Column = Column("power_mean", "Float64", UnitKind.POWER)
+    power_std: Column = Column("power_std", "Float64", UnitKind.POWER)
+    power_min: Column = Column("power_min", "Float64", UnitKind.POWER)
+    power_max: Column = Column("power_max", "Float64", UnitKind.POWER)
+    power_first: Column = Column("power_first", "Float64", UnitKind.POWER)
+    power_last: Column = Column("power_last", "Float64", UnitKind.POWER)
+    power_delta: Column = Column("power_delta", "Float64", UnitKind.PERCENT)
+    charge_energy_mean: Column = Column(
+        "charge_energy_mean", "Float64", UnitKind.ENERGY
+    )
+    charge_energy_std: Column = Column("charge_energy_std", "Float64", UnitKind.ENERGY)
+    charge_energy_min: Column = Column("charge_energy_min", "Float64", UnitKind.ENERGY)
+    charge_energy_max: Column = Column("charge_energy_max", "Float64", UnitKind.ENERGY)
+    charge_energy_first: Column = Column(
+        "charge_energy_first", "Float64", UnitKind.ENERGY
+    )
+    charge_energy_last: Column = Column(
+        "charge_energy_last", "Float64", UnitKind.ENERGY
+    )
+    charge_energy_delta: Column = Column(
+        "charge_energy_delta", "Float64", UnitKind.PERCENT
+    )
+    discharge_energy_mean: Column = Column(
+        "discharge_energy_mean", "Float64", UnitKind.ENERGY
+    )
+    discharge_energy_std: Column = Column(
+        "discharge_energy_std", "Float64", UnitKind.ENERGY
+    )
+    discharge_energy_min: Column = Column(
+        "discharge_energy_min", "Float64", UnitKind.ENERGY
+    )
+    discharge_energy_max: Column = Column(
+        "discharge_energy_max", "Float64", UnitKind.ENERGY
+    )
+    discharge_energy_first: Column = Column(
+        "discharge_energy_first", "Float64", UnitKind.ENERGY
+    )
+    discharge_energy_last: Column = Column(
+        "discharge_energy_last", "Float64", UnitKind.ENERGY
+    )
+    discharge_energy_delta: Column = Column(
+        "discharge_energy_delta", "Float64", UnitKind.PERCENT
+    )
+    internal_resistance_mean: Column = Column(
+        "internal_resistance_mean", "Float64", UnitKind.RESISTANCE
+    )
+    internal_resistance_std: Column = Column(
+        "internal_resistance_std", "Float64", UnitKind.RESISTANCE
+    )
+    internal_resistance_min: Column = Column(
+        "internal_resistance_min", "Float64", UnitKind.RESISTANCE
+    )
+    internal_resistance_max: Column = Column(
+        "internal_resistance_max", "Float64", UnitKind.RESISTANCE
+    )
+    internal_resistance_first: Column = Column(
+        "internal_resistance_first", "Float64", UnitKind.RESISTANCE
+    )
+    internal_resistance_last: Column = Column(
+        "internal_resistance_last", "Float64", UnitKind.RESISTANCE
+    )
+    internal_resistance_delta: Column = Column(
+        "internal_resistance_delta", "Float64", UnitKind.PERCENT
+    )
+    ref_potential_mean: Column = Column(
+        "ref_potential_mean", "Float64", UnitKind.VOLTAGE
+    )
+    ref_potential_std: Column = Column("ref_potential_std", "Float64", UnitKind.VOLTAGE)
+    ref_potential_min: Column = Column("ref_potential_min", "Float64", UnitKind.VOLTAGE)
+    ref_potential_max: Column = Column("ref_potential_max", "Float64", UnitKind.VOLTAGE)
+    ref_potential_first: Column = Column(
+        "ref_potential_first", "Float64", UnitKind.VOLTAGE
+    )
+    ref_potential_last: Column = Column(
+        "ref_potential_last", "Float64", UnitKind.VOLTAGE
+    )
+    ref_potential_delta: Column = Column(
+        "ref_potential_delta", "Float64", UnitKind.PERCENT
+    )
     # Per-step C-rate estimate (legacy ``rate_avr``).
-    c_rate: str = "c_rate"
+    c_rate: Column = Column("c_rate", "Float64", UnitKind.C_RATE)
 
 
 class RawCols(Cols):
@@ -625,43 +895,61 @@ class RawCols(Cols):
 
     # Follows docs/specifications/harmonized-raw.md (authoritative,
     # 2025-09-17). Column order mirrors the spec table.
-    datapoint_num: str = "datapoint_num"
-    source_datapoint_num: str = "source_datapoint_num"
-    mask: str = "mask"
+    datapoint_num: Column = Column("datapoint_num", "Int64")
+    source_datapoint_num: Column = Column("source_datapoint_num", "Int64")
+    mask: Column = Column("mask", "Boolean")
     # int64 nanoseconds since the Unix epoch, UTC (canonical absolute-timestamp
     # dtype; see cellpycore.timestamps). ``test_time`` / ``step_time`` below are
     # relative elapsed *seconds* (float), not absolute timestamps.
-    epoch_time_utc: str = "epoch_time_utc"
-    test_time: str = "test_time"
-    step_time: str = "step_time"
-    source_type: str = "source_type"
-    source_uuid: str = "source_uuid"
-    test_id: str = "test_id"
-    step_num: str = "step_num"
-    source_step_num: str = "source_step_num"
-    step_type: str = "step_type"
-    step_type_detail: str = "step_type_detail"
-    step_mode: str = "step_mode"
-    cycle_num: str = "cycle_num"
-    cycle_type: str = "cycle_type"
-    potential: str = "potential"
-    current: str = "current"
+    epoch_time_utc: Column = Column("epoch_time_utc", "Int64", UnitKind.TIMESTAMP)
+    test_time: Column = Column("test_time", "Float64", UnitKind.TIME)
+    step_time: Column = Column("step_time", "Float64", UnitKind.TIME)
+    source_type: Column = Column("source_type", "Utf8")
+    source_uuid: Column = Column("source_uuid", "Utf8")
+    test_id: Column = Column("test_id", "Int64")
+    step_num: Column = Column("step_num", "Int64")
+    source_step_num: Column = Column("source_step_num", "Int64")
+    step_type: Column = Column("step_type", "Utf8")
+    step_type_detail: Column = Column("step_type_detail", "Utf8")
+    step_mode: Column = Column("step_mode", "Utf8")
+    cycle_num: Column = Column("cycle_num", "Int64")
+    cycle_type: Column = Column("cycle_type", "Utf8")
+    potential: Column = Column("potential", "Float64", UnitKind.VOLTAGE)
+    current: Column = Column("current", "Float64", UnitKind.CURRENT)
     # Capacity / energy are cumulative per cycle, per direction (reset each cycle).
     # See docs/specifications/harmonized-raw.md ("Capacity convention").
-    cumulative_charge_capacity: str = "cumulative_charge_capacity"
-    cumulative_discharge_capacity: str = "cumulative_discharge_capacity"
-    cumulative_charge_energy: str = "cumulative_charge_energy"
-    cumulative_discharge_energy: str = "cumulative_discharge_energy"
-    step_charge_power: str = "step_charge_power"
-    step_discharge_power: str = "step_discharge_power"
-    internal_resistance: str = "internal_resistance"
+    cumulative_charge_capacity: Column = Column(
+        "cumulative_charge_capacity", "Float64", UnitKind.CHARGE
+    )
+    cumulative_discharge_capacity: Column = Column(
+        "cumulative_discharge_capacity", "Float64", UnitKind.CHARGE
+    )
+    cumulative_charge_energy: Column = Column(
+        "cumulative_charge_energy", "Float64", UnitKind.ENERGY
+    )
+    cumulative_discharge_energy: Column = Column(
+        "cumulative_discharge_energy", "Float64", UnitKind.ENERGY
+    )
+    step_charge_power: Column = Column("step_charge_power", "Float64", UnitKind.POWER)
+    step_discharge_power: Column = Column(
+        "step_discharge_power", "Float64", UnitKind.POWER
+    )
+    internal_resistance: Column = Column(
+        "internal_resistance", "Float64", UnitKind.RESISTANCE
+    )
     # Reference-electrode potential (3-electrode setups); optional value.
-    ref_potential: str = "ref_potential"
+    ref_potential: Column = Column("ref_potential", "Float64", UnitKind.VOLTAGE)
     # Auxiliary columns (aux_<quantity>_<name> scheme). Defaults below cover the
     # cell/chamber temperatures and cell pressure named in the spec.
-    aux_temperature_cell: str = "aux_temperature_cell"
-    aux_temperature_chamber: str = "aux_temperature_chamber"
-    aux_pressure_cell: str = "aux_pressure_cell"
+    aux_temperature_cell: Column = Column(
+        "aux_temperature_cell", "Float64", UnitKind.TEMPERATURE
+    )
+    aux_temperature_chamber: Column = Column(
+        "aux_temperature_chamber", "Float64", UnitKind.TEMPERATURE
+    )
+    aux_pressure_cell: Column = Column(
+        "aux_pressure_cell", "Float64", UnitKind.PRESSURE
+    )
 
     def dtype_map(self) -> "dict[str, pl.DataType]":
         """Return the authoritative column name -> polars dtype map.
@@ -671,6 +959,7 @@ class RawCols(Cols):
         ``docs/specifications/harmonized-raw.md`` (ints ``Int64``, floats
         ``Float64``, strings ``Utf8``, ``mask`` ``Boolean``,
         ``epoch_time_utc`` ``Int64`` nanoseconds since the Unix epoch, UTC).
+        Built from the dtypes the columns carry (see :class:`Column`).
 
         Instance method (not classmethod) so renamed schemas — subclass
         overrides or ``FlexibleCols`` transforms — resolve through attribute
@@ -685,39 +974,14 @@ class RawCols(Cols):
             >>> RawCols().dtype_map()["epoch_time_utc"] is pl.Int64
             True
         """
-        import polars as pl
-
-        return {
-            self.datapoint_num: pl.Int64,
-            self.source_datapoint_num: pl.Int64,
-            self.mask: pl.Boolean,
-            self.epoch_time_utc: pl.Int64,
-            self.test_time: pl.Float64,
-            self.step_time: pl.Float64,
-            self.source_type: pl.Utf8,
-            self.source_uuid: pl.Utf8,
-            self.test_id: pl.Int64,
-            self.step_num: pl.Int64,
-            self.source_step_num: pl.Int64,
-            self.step_type: pl.Utf8,
-            self.step_type_detail: pl.Utf8,
-            self.step_mode: pl.Utf8,
-            self.cycle_num: pl.Int64,
-            self.cycle_type: pl.Utf8,
-            self.potential: pl.Float64,
-            self.current: pl.Float64,
-            self.cumulative_charge_capacity: pl.Float64,
-            self.cumulative_discharge_capacity: pl.Float64,
-            self.cumulative_charge_energy: pl.Float64,
-            self.cumulative_discharge_energy: pl.Float64,
-            self.step_charge_power: pl.Float64,
-            self.step_discharge_power: pl.Float64,
-            self.internal_resistance: pl.Float64,
-            self.ref_potential: pl.Float64,
-            self.aux_temperature_cell: pl.Float64,
-            self.aux_temperature_chamber: pl.Float64,
-            self.aux_pressure_cell: pl.Float64,
+        # The name comes from the instance, which may rename it on the fly; the
+        # dtype comes from the declaration on the class.
+        declared = {
+            attr: getattr(type(self), attr)
+            for attr in RawCols.__annotations__
+            if not attr.startswith("_")
         }
+        return {getattr(self, attr): column.dtype for attr, column in declared.items()}
 
 
 class CurveCols(Cols):
