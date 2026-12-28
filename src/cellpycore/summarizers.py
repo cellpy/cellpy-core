@@ -6,6 +6,7 @@ from typing import Optional, Sequence, TypeVar, Union
 
 import polars as pl
 
+from cellpycore.cccv import label_cccv_substeps
 from cellpycore.cell_core import Data
 from cellpycore.config import (
     ResetGranularity,
@@ -20,6 +21,7 @@ from cellpycore.exceptions import NoDataFound
 from cellpycore.extractors import LastIRExtractor, SummaryExtractor
 from cellpycore.legacy import CellpyLimits
 from cellpycore.step_stats import (
+    CV_SUB_STEP,
     _ensure_test_id,
     _require_columns,
     _require_step_key_columns,
@@ -337,7 +339,9 @@ def renumber_cycles(
     )
 
     mapping_keys = [tid, shdr.cycle_num, shdr.step_num]
-    mapping = steps.select([*mapping_keys, "__new_cycle"])
+    # The two rows of a split CCCV step go in the same direction, so they map to
+    # the same new cycle and collapse into one.
+    mapping = steps.select([*mapping_keys, "__new_cycle"]).unique(maintain_order=True)
     if mapping.n_unique(subset=mapping_keys) != mapping.height:
         raise ValueError(
             "renumber_cycles needs (test_id, cycle_num, step_num) to identify a "
@@ -413,6 +417,16 @@ def _classify_from_specifications(step_specifications, short: bool, nhdr) -> pl.
     return expr
 
 
+def _resolve_raw_limits(raw_limits: Optional[dict], override: Optional[dict]) -> dict:
+    """Return the raw limits with the overridden ones replaced.
+
+    An override of ``0`` counts, it does not fall back to the default.
+    """
+    if raw_limits is None:
+        raw_limits = DEFAULT_RAW_LIMITS
+    return {**raw_limits, **(override or {})}
+
+
 def _classify_steps(
     bases: set,
     step_specifications,
@@ -436,27 +450,11 @@ def _classify_steps(
     if not required <= bases:
         return pl.lit("")
 
-    # Membership test (not ``or``) so an explicit override of 0 / 0.0 wins
-    # instead of silently falling back to the default limit.
-    orl = override_raw_limits or {}
-    current_hard = (
-        orl["current_hard"] if "current_hard" in orl else raw_limits["current_hard"]
-    )
-    stable_current_soft = (
-        orl["stable_current_soft"]
-        if "stable_current_soft" in orl
-        else raw_limits["stable_current_soft"]
-    )
-    stable_voltage_hard = (
-        orl["stable_voltage_hard"]
-        if "stable_voltage_hard" in orl
-        else raw_limits["stable_voltage_hard"]
-    )
-    stable_charge_hard = (
-        orl["stable_charge_hard"]
-        if "stable_charge_hard" in orl
-        else raw_limits["stable_charge_hard"]
-    )
+    limits = _resolve_raw_limits(raw_limits, override_raw_limits)
+    current_hard = limits["current_hard"]
+    stable_current_soft = limits["stable_current_soft"]
+    stable_voltage_hard = limits["stable_voltage_hard"]
+    stable_charge_hard = limits["stable_charge_hard"]
 
     cur_mean = pl.col("current_mean")
     cur_min = pl.col("current_min")
@@ -502,6 +500,25 @@ def _classify_steps(
     return expr
 
 
+def _mark_cv_sub_steps(step_type: str, sub_step: str) -> pl.Expr:
+    """Return the step type, as ``cv_*`` for the CV part of a split CCCV step.
+
+    The split has already established that these rows are at constant voltage.
+    The classifier can miss that when the potential is close to zero, and an
+    override or a step specification names the step as a whole.
+    """
+    kind, current = pl.col(step_type), pl.col("current_mean")
+    is_cv = pl.col(sub_step) == CV_SUB_STEP
+    return (
+        pl.when(is_cv & kind.is_in(["charge", ""]) & (current > 0))
+        .then(pl.lit(str(StepType.CV_CHARGE)))
+        .when(is_cv & kind.is_in(["discharge", ""]) & (current < 0))
+        .then(pl.lit(str(StepType.CV_DISCHARGE)))
+        .otherwise(kind)
+        .alias(step_type)
+    )
+
+
 def make_step_table(
     data: Data,
     schema: Optional[Schema] = None,
@@ -514,6 +531,7 @@ def make_step_table(
     sort_rows=True,
     from_data_point=None,
     raw_limits: Optional[dict] = None,
+    cccv_split: Union[bool, Sequence[int]] = False,
 ) -> Union[Data, DataFrame]:
     """Create a table (v.5) that contains summary information for each step.
 
@@ -549,6 +567,12 @@ def make_step_table(
         from_data_point (int): first data point to use.
         raw_limits (dict): the raw limits (resolution) for the instrument.
             Defaults to a fresh copy of ``DEFAULT_RAW_LIMITS``.
+        cccv_split (bool or list of integers): split steps that are constant
+            current followed by constant voltage into two rows with the same
+            step number: sub-step 1 (``charge`` / ``discharge``) and sub-step 2
+            (``cv_charge`` / ``cv_discharge``). ``True`` looks at all steps, a
+            list only at those step numbers. Steps without a CV part keep their
+            single row. See :func:`cellpycore.cccv.label_cccv_substeps`.
 
     Note:
         Per-step statistic columns are emitted as ``<base>_<stat>`` (fixed engine
@@ -587,6 +611,13 @@ def make_step_table(
     # into the mergeable per-step state, then finish that into the step table.
     if skip_steps is not None:
         logger.debug(f"omitting steps {skip_steps}")
+    if cccv_split is not False:
+        raw = label_cccv_substeps(
+            raw,
+            schema=schema,
+            step_numbers=None if cccv_split is True else cccv_split,
+            raw_limits=_resolve_raw_limits(raw_limits, override_raw_limits),
+        )
     state = partial_step_stats(raw, schema=schema, usteps=usteps, skip_steps=skip_steps)
     steps = finish_step_stats(
         state,
@@ -691,6 +722,10 @@ def finish_step_stats(
         pl.lit(None, dtype=pl.Utf8).alias(shdr.sub_step_type),
         pl.lit("").alias("info"),
     )
+    if "current" in bases:
+        steps = steps.with_columns(
+            _mark_cv_sub_steps(shdr.step_type, sub_step_column(nhdr))
+        )
 
     n_uncategorized = steps.filter(pl.col(shdr.step_type) == "").height
     if n_uncategorized:
@@ -1553,6 +1588,72 @@ def ir_to_summary(
         pl.col(headers_summary.ir_discharge).fill_null(float("nan")),
     )
     data.summary = summary
+    return data
+
+
+def cv_share_to_summary(data: Data, schema: Optional[Schema] = None) -> Data:
+    """Add the share of the charge capacity from constant voltage (``cv_share``).
+
+    ``cv_share = 100 * (capacity of the cv_charge steps) / (charge capacity)``
+    per cycle, in percent. The capacity of a step is ``last - first``, as when
+    steps are excluded in :func:`make_summary`. Both numbers come from the step
+    table, so ``exclude_step_types`` does not change the share.
+
+    Testers that report CCCV as a single step need
+    ``make_step_table(cccv_split=...)`` first; without it the share is 0.
+
+    Cycles without charge capacity get a missing value. A step number that comes
+    back within a cycle has one row in the step table, which also spans the steps
+    in between, so the share is only right for such cycles with ``usteps=True``.
+
+    Idempotent: a ``cv_share`` already present in the summary is replaced.
+
+    Args:
+        data (Data): The data object (needs ``summary`` and ``steps``).
+        schema: The column-header schema to use. Defaults to the native
+            cellpy-core schema when not provided.
+
+    Returns:
+        Data: The data object with ``cv_share`` added to the summary.
+
+    Raises:
+        NoDataFound: If ``data.summary`` or ``data.steps`` is missing.
+    """
+    if schema is None:
+        schema = default_schema()
+    shdr, chdr = schema.step, schema.cycle
+
+    _require_frame(data.summary, "summary")
+    _require_frame(data.steps, "steps")
+    # The engine is polars-native; accept pandas frames for convenience.
+    summary, steps = data.summary, data.steps
+    if not isinstance(summary, pl.DataFrame):
+        summary = pl.from_pandas(summary)
+    if not isinstance(steps, pl.DataFrame):
+        steps = pl.from_pandas(steps)
+
+    first, last = pl.col(shdr.charge_capacity_first), pl.col(shdr.charge_capacity_last)
+    is_cv = pl.col(shdr.step_type) == StepType.CV_CHARGE
+    # The raw capacity accumulates over the cycle: its highest value is the total.
+    total = last.max()
+    share = (
+        steps.group_by(_group_keys(steps, [shdr.cycle_num], shdr.test_id))
+        .agg(
+            pl.when(total > 0)
+            .then(100.0 * (last - first).filter(is_cv).sum() / total)
+            .alias(chdr.cv_share)
+        )
+        .rename({shdr.cycle_num: chdr.cycle_num})
+    )
+    join_on = [chdr.cycle_num]
+    if shdr.test_id in steps.columns:
+        share = share.rename({shdr.test_id: chdr.test_id})
+        if chdr.test_id in summary.columns:
+            join_on.insert(0, chdr.test_id)
+
+    data.summary = _drop_existing(summary, chdr.cv_share).join(
+        share.select([*join_on, chdr.cv_share]), on=join_on, how="left"
+    )
     return data
 
 

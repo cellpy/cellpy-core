@@ -64,6 +64,11 @@ ROW_COUNT = "n_rows"
 # State column numbering the unique (contiguous) steps when ``usteps=True``.
 USTEP = "ustep"
 
+# Values of the sub-step key. Every step is sub-step 1, except the constant-voltage
+# part of a combined CCCV step that has been split (see ``cellpycore.cccv``).
+CC_SUB_STEP = 1
+CV_SUB_STEP = 2
+
 # Suffix given to the later state's columns while two states are joined.
 _LATER = "__later"
 
@@ -113,7 +118,11 @@ def _require_step_key_columns(raw: "pl.DataFrame", nhdr) -> None:
 
 
 def sub_step_column(nhdr) -> str:
-    """Name of the state's sub-step key column (a constant ``1`` for now)."""
+    """Name of the state's sub-step key column.
+
+    ``1`` for every step, and ``2`` for the constant-voltage part of a combined
+    CCCV step labelled by ``cccv.label_cccv_substeps``.
+    """
     return nhdr.step_num + "__sub"
 
 
@@ -203,6 +212,10 @@ def partial_step_stats(
     ``cast_raw_frame``): the per-step ``min`` / ``max`` / ``first`` / ``last``
     keep the raw dtype.
 
+    Combined CCCV steps are not split here, since a chunk can hold just a piece
+    of a step. To split them, label complete steps with
+    ``cccv.label_cccv_substeps`` first; those labels are used when present.
+
     Args:
         raw: Raw rows in the schema's raw column names (a ``polars.DataFrame``).
         schema: The column-header schema to use. Defaults to the native
@@ -230,8 +243,8 @@ def partial_step_stats(
     raw = _ensure_test_id(raw, nhdr.test_id)
     # Sort by datapoint so per-step first / last are well-defined.
     raw = raw.sort(nhdr.datapoint_num)
-    # sub-step is a constant 1 for now (real sub-step support comes later).
-    raw = raw.with_columns(pl.lit(1).alias(sub_step_column(nhdr)))
+    if sub_step_column(nhdr) not in raw.columns:
+        raw = raw.with_columns(pl.lit(CC_SUB_STEP).alias(sub_step_column(nhdr)))
     if skip_steps is not None:
         raw = raw.filter(~pl.col(nhdr.step_num).is_in(skip_steps))
     if usteps:

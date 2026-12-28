@@ -20,7 +20,7 @@ calculations and to classify steps.
 | test_id | int | - | 0 | Per-test key (leading component of the composite `(test_id, cycle_num, step_num, …)` group key); `0` for a single unmerged test |
 | cycle_num | int | - | 12 | Cycle number |
 | step_num | int | - | 123 | Step number |
-| sub_step_num | int | - | 123 | Sub-step number |
+| sub_step_num | int | - | 1 | Sub-step number: `1`, or `2` for the constant-voltage part of a combined CCCV step split with `make_step_table(cccv_split=...)` |
 | step_type | str(10) | - | "charge", "discharge", "rest", etc. | Step type |
 | sub_step_type | str(10) | - | TBD | Sub-step type (semantics TBD) |
 | mask | boolean | - | True | Selection flag; default True (row is selected / used) |

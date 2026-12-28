@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- `make_step_table(cccv_split=...)` splits steps that are constant current followed
+  by constant voltage into two rows with the same step number: sub-step 1
+  (`charge` / `discharge`) and sub-step 2 (`cv_charge` / `cv_discharge`). `False`
+  (default) changes nothing, `True` looks at all steps, a list only at those step
+  numbers. `cccv.label_cccv_substeps` does the same for raw rows, for callers that
+  read in chunks. The new `summarizers.cv_share_to_summary` fills `cv_share`, the
+  percentage of the charge capacity from constant voltage. (jepegit/cellpy#312, #163)
+
 ## [0.2.9] - 2026-12-16
 
 - Build the step table chunk by chunk: `partial_step_stats` reduces a chunk of

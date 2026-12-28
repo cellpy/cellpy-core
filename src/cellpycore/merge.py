@@ -10,6 +10,7 @@ import polars as pl
 
 from cellpycore import config
 from cellpycore.cell_core import Data
+from cellpycore.step_stats import CC_SUB_STEP
 from cellpycore.summarizers import (
     _ensure_test_id,
     _resolve_nom_cap_abs,
@@ -369,8 +370,8 @@ def _trim_steps_for_overlap(
         first = row[shdr.datapoint_num_first]
         last = row[shdr.datapoint_num_last]
         if first <= first_dp <= last:
-            overlap_idx = idx
-            from_data_point = int(first)
+            overlap_idx = _first_row_of_split_step(steps_sorted, idx, shdr)
+            from_data_point = int(steps_sorted[shdr.datapoint_num_first][overlap_idx])
             break
 
     if overlap_idx is None:
@@ -387,12 +388,31 @@ def _trim_steps_for_overlap(
                 last_step[shdr.cycle_num] == first_new[nhdr.cycle_num]
                 and last_step[shdr.step_num] == first_new[nhdr.step_num]
             ):
-                from_data_point = int(last_step[shdr.datapoint_num_first])
-                kept = kept.head(kept.height - 1)
+                first_idx = _first_row_of_split_step(kept, kept.height - 1, shdr)
+                from_data_point = int(kept[shdr.datapoint_num_first][first_idx])
+                kept = kept.head(first_idx)
         return kept, from_data_point
 
     kept = steps_sorted.head(overlap_idx)
     return kept, from_data_point
+
+
+def _first_row_of_split_step(
+    steps: pl.DataFrame, idx: int, shdr: config.StepCols
+) -> int:
+    """Return the index of the row where the step in row ``idx`` starts.
+
+    This is ``idx`` itself, unless the row is the CV part of a split CCCV step.
+    Then the CC part must be rebuilt too, since the split needs the whole step.
+    ``steps`` must be sorted by first datapoint.
+    """
+    row = steps.row(idx, named=True)
+    if row.get(shdr.sub_step_num, CC_SUB_STEP) == CC_SUB_STEP:
+        return idx
+    same_step = (pl.col(shdr.cycle_num) == row[shdr.cycle_num]) & (
+        pl.col(shdr.step_num) == row[shdr.step_num]
+    )
+    return int(steps.select(same_step.arg_true().first()).item())
 
 
 def _copy_data(data: Data) -> Data:

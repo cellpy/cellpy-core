@@ -84,7 +84,7 @@ Date: 2025-09-08
 | relaxation_potential_discharge | float | Volt (V) | 4.1234  | Potential straight after end of discharge step |
 | open_circuit_potential_charge | float | Volt (V) | 4.1234 | Potential at the end of a rest step following end of charge step |
 | open_circuit_potential_discharge | float | Volt (V) | 4.1234 | Potential at the end of a rest step following end of discharge step | 
-| cv_share | float | Percentage (%) | 3.412 | Share of total charge capacity from cycling in CV-mode |
+| cv_share | float | Percentage (%) | 3.412 | Share of total charge capacity from cycling in CV-mode; added by the opt-in `summarizers.cv_share_to_summary` |
 | cv_charge_capacity | float | Ampere-hour (Ah) | 3.1234 | Total cycle charge capacity from cycling in CV-mode |
 | cv_charge_energy | float | Watt-hour (Wh) | 3.1234 | Total cycle charge energy from cycling in CV-mode |
 | cv_charge_time | float | Seconds (s) | 3.1234 | Total cycle charge time cycling in CV-mode |
