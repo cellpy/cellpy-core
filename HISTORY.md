@@ -11,6 +11,11 @@ All notable changes to this project will be documented in this file.
   numbers. `cccv.label_cccv_substeps` does the same for raw rows, for callers that
   read in chunks. The new `summarizers.cv_share_to_summary` fills `cv_share`, the
   percentage of the charge capacity from constant voltage. (jepegit/cellpy#312, #163)
+- The columns in `RawCols`, `StepCols` and `CycleCols` carry their unit kind and
+  dtype: `schema.raw.potential.kind` is `"voltage"` and `.dtype` is `Float64`. They
+  are still strings, so code that uses them as column names is unaffected. The kind
+  names an attribute of `CellpyUnits`, since the unit itself differs between cells.
+  New in `cellpycore.config`: `Column` and `UnitKind`. (jepegit/cellpy#1420, #164)
 
 ## [0.2.9] - 2026-12-16
 
