@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- The columns in `RawCols`, `StepCols` and `CycleCols` carry their unit kind and
+  dtype: `schema.raw.potential.kind` is `"voltage"` and `.dtype` is `Float64`. They
+  are still strings, so code that uses them as column names is unaffected. The kind
+  names an attribute of `CellpyUnits`, since the unit itself differs between cells.
+  New in `cellpycore.config`: `Column` and `UnitKind`. (jepegit/cellpy#1420, #164)
+
 ## [0.2.9] - 2026-12-16
 
 - Build the step table chunk by chunk: `partial_step_stats` reduces a chunk of
