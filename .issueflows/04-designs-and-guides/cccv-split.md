@@ -55,7 +55,9 @@ labelled rows can then be cut anywhere, since the sub-step is a merge key.
 - `update_data` rebuilds from the CC part when new rows continue the CV part.
   Pass the same `cccv_split` as for the original step table.
 - `make_summary` takes the end potentials at the end of the CV part, so splitting
-  does not change the summary.
+  does not move them. A combined step that the classifier typed `cv_charge` as a
+  whole (a nearly full cell) had no end-of-charge potential; with the split it has
+  one, because its CC part is now a `charge` row.
 - `renumber_cycles` accepts the two rows of a split step.
 
 ## Known limits
