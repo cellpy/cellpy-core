@@ -720,6 +720,7 @@ class CellpyCellCore:
         from_data_point: Optional[int] = None,
         *,
         nom_cap: Optional[float] = None,
+        cccv_split: Union[bool, Sequence[int]] = False,
     ) -> Union[Data, "DataFrame"]:
         """Make the core step table.
 
@@ -745,6 +746,8 @@ class CellpyCellCore:
             sort_rows: Whether to sort the rows after processing.
             from_data_point: First data point to use (returns a DataFrame when set).
             nom_cap: Deprecated alias for ``nom_cap_abs``.
+            cccv_split: Split combined CCCV steps into two sub-steps (all steps,
+                or a list of step numbers); see ``summarizers.make_step_table``.
 
         Returns:
             Data object with the step table, or a DataFrame when ``from_data_point``
@@ -764,6 +767,7 @@ class CellpyCellCore:
             skip_steps=skip_steps,
             sort_rows=sort_rows,
             from_data_point=from_data_point,
+            cccv_split=cccv_split,
         )
         if raw_limits is not None:
             kwargs["raw_limits"] = raw_limits
@@ -863,6 +867,7 @@ class OldCellpyCellCore(CellpyCellCore):
         skip_steps: Optional[Sequence] = None,
         sort_rows: bool = True,
         from_data_point: Optional[int] = None,
+        cccv_split: Union[bool, Sequence[int]] = False,
     ) -> Union[Data, "DataFrame"]:
         """Build the step table via the polars engine, in/out in legacy form.
 
@@ -891,6 +896,7 @@ class OldCellpyCellCore(CellpyCellCore):
             skip_steps=skip_steps,
             sort_rows=False,  # the bridge handles legacy sorting + 'index' column
             from_data_point=from_data_point,
+            cccv_split=cccv_split,
         )
         if raw_limits is not None:
             kwargs["raw_limits"] = raw_limits
