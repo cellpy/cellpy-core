@@ -510,9 +510,11 @@ def _mark_cv_sub_steps(step_type: str, sub_step: str) -> pl.Expr:
     kind, current = pl.col(step_type), pl.col("current_mean")
     is_cv = pl.col(sub_step) == CV_SUB_STEP
     return (
-        pl.when(is_cv & kind.is_in([*_CHARGE_STEP_TYPES, ""]) & (current > 0))
+        pl.when(is_cv & kind.is_in([*map(str, _CHARGE_STEP_TYPES), ""]) & (current > 0))
         .then(pl.lit(str(StepType.CV_CHARGE)))
-        .when(is_cv & kind.is_in([*_DISCHARGE_STEP_TYPES, ""]) & (current < 0))
+        .when(
+            is_cv & kind.is_in([*map(str, _DISCHARGE_STEP_TYPES), ""]) & (current < 0)
+        )
         .then(pl.lit(str(StepType.CV_DISCHARGE)))
         .otherwise(kind)
         .alias(step_type)
