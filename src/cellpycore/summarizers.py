@@ -856,6 +856,7 @@ def _add_end_potentials(summary: "pl.DataFrame", steps: "pl.DataFrame", schema: 
 
     Mirrors legacy ``end_voltage_to_summary``: the last charge/discharge step in
     each cycle (ordered by ``test_time_first``) contributes its ``potential_last``.
+    The CV part of a split CCCV step is the end of that step, so it counts too.
     """
     shdr, chdr = schema.step, schema.cycle
     steps_sorted = steps.sort(shdr.test_time_first)
@@ -869,9 +870,18 @@ def _add_end_potentials(summary: "pl.DataFrame", steps: "pl.DataFrame", schema: 
         else [chdr.cycle_num]
     )
 
+    if shdr.sub_step_num in steps.columns:
+        is_split_cv = pl.col(shdr.sub_step_num) == CV_SUB_STEP
+    else:
+        is_split_cv = pl.lit(False)
+
     def _end(prefix: str, out_name: str) -> "pl.DataFrame":
+        step_type = pl.col(shdr.step_type)
         return (
-            steps_sorted.filter(pl.col(shdr.step_type).str.starts_with(prefix))
+            steps_sorted.filter(
+                step_type.str.starts_with(prefix)
+                | (is_split_cv & (step_type == f"cv_{prefix}"))
+            )
             .group_by(group_keys, maintain_order=True)
             .agg(pl.col(shdr.potential_last).last().alias(out_name))
         )

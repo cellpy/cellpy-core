@@ -320,6 +320,19 @@ def test_cv_share_can_be_added_twice():
     assert cv_share_to_summary(data).summary.equals(once)
 
 
+@pytest.mark.parametrize("named", ["charge", "charge_cv"])
+def test_split_does_not_change_the_rest_of_the_summary(named):
+    """The end potentials are still taken at the end of the hold."""
+    options = {"override_step_types": {CHARGE_STEP: named}}
+    whole, split = (
+        make_summary(make_step_table(_data(_cccv_test()), cccv_split=on, **options))
+        for on in (False, True)
+    )
+    assert split.summary[CYCLE.potential_end_charge].item() == 4.2
+    assert split.summary[CYCLE.potential_end_discharge].item() == 2.5
+    assert split.summary.equals(whole.summary)
+
+
 # --- code that reads or rebuilds the step table ---------------------------------
 
 
