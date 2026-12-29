@@ -17,7 +17,7 @@ The step table then has one row for both, and the CV share cannot be read from i
   number is kept. Each contiguous run of a step number is examined on its own.
 - Sub-step 2 is typed `cv_charge` / `cv_discharge` from the split itself, not by
   the classifier. The classifier's voltage limit is relative and fails close to
-  0 V (anode half-cells). An override of the step to `charge` or `discharge` also
+  0 V (anode half-cells). An override of the step to any charge or discharge type also
   gives `cv_*` for sub-step 2, so a type never matches two rows of one step
   (curve extraction rejects duplicate step numbers).
 - `cv_share_to_summary` is an opt-in helper like `c_rates_to_summary` and

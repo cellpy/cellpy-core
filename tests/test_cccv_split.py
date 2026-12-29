@@ -167,11 +167,12 @@ def test_cv_discharge_close_to_zero_volt():
     ]
 
 
-def test_override_as_charge_still_marks_the_cv_part():
+@pytest.mark.parametrize("named", ["charge", "charge_cv", "taper_charge"])
+def test_override_of_the_whole_step_still_marks_the_cv_part(named):
     steps = _steps(
-        _cccv_test(), cccv_split=True, override_step_types={CHARGE_STEP: "charge"}
+        _cccv_test(), cccv_split=True, override_step_types={CHARGE_STEP: named}
     )
-    assert [row[1] for row in _rows(steps, CHARGE_STEP)] == ["charge", "cv_charge"]
+    assert [row[1] for row in _rows(steps, CHARGE_STEP)] == [named, "cv_charge"]
 
 
 def test_repeated_step_number_is_split_in_every_run():
