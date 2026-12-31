@@ -468,7 +468,11 @@ def _classify_steps(
     m_v_down = v_delta < -stable_voltage_hard
     m_v_up = v_delta > stable_voltage_hard
     m_v_stable = v_delta.abs() < stable_voltage_hard
-    m_cur_down = cur_delta < -stable_current_soft
+    # current_delta is signed. A taper approaches zero from either side
+    # without reversing polarity anywhere in the step.
+    m_cur_down = ((cur_min >= 0) & (cur_delta < -stable_current_soft)) | (
+        (cur_max <= 0) & (cur_delta > stable_current_soft)
+    )
     m_cur_neg = cur_mean < -current_hard
     m_cur_pos = cur_mean > current_hard
     m_ch_changed = ch_delta.abs() > stable_charge_hard
