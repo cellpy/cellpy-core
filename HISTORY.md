@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.10] - 2027-01-02
+
 - `make_step_table(cccv_split=...)` splits steps that are constant current followed
   by constant voltage into two rows with the same step number: sub-step 1
   (`charge` / `discharge`) and sub-step 2 (`cv_charge` / `cv_discharge`). `False`
