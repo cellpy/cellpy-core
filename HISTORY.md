@@ -18,6 +18,12 @@ All notable changes to this project will be documented in this file.
   are still strings, so code that uses them as column names is unaffected. The kind
   names an attribute of `CellpyUnits`, since the unit itself differs between cells.
   New in `cellpycore.config`: `Column` and `UnitKind`. (jepegit/cellpy#1420, #164)
+- Discharges at constant voltage get the step type `cv_discharge`. They used to be
+  `discharge`, because only a current that falls in value (not in size) counted as
+  a taper; a discharge current that grows is no longer `cv_discharge`. A step where the current changes sign is no longer a constant-voltage
+  step, so a `cv_charge` with a reading of the opposite sign is now `charge`.
+  Step labels and discharge curves can change for cells with such steps.
+  Contributed by GitHub user 3150214587. (#167, #168)
 
 ## [0.2.9] - 2026-12-16
 
